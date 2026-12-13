@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Smart Cursor</string>
+    <string name="accessibility_desc">Control entire device screen with a floating laptop touchpad and mouse cursor.</string>
+</resources>
