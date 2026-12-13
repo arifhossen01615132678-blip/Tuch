@@ -8,6 +8,9 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.*
 import android.view.accessibility.AccessibilityEvent
@@ -15,10 +18,14 @@ import android.widget.*
 
 class CursorAccessibilityService : AccessibilityService() {
 
+    companion object {
+        var instance: CursorAccessibilityService? = null
+    }
+
     private lateinit var windowManager: WindowManager
-    private lateinit var cursorView: ImageView
-    private lateinit var trackpadLayout: LinearLayout
-    private lateinit var miniBubble: TextView
+    private var cursorView: ImageView? = null
+    private var trackpadLayout: LinearLayout? = null
+    private var miniBubble: TextView? = null
     private lateinit var cursorParams: WindowManager.LayoutParams
     private lateinit var padParams: WindowManager.LayoutParams
     private lateinit var bubbleParams: WindowManager.LayoutParams
@@ -31,23 +38,38 @@ class CursorAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        instance = this
+        Handler(Looper.getMainLooper()).postDelayed({
+            initOverlayViews()
+        }, 300)
+    }
 
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        windowManager.defaultDisplay.getRealMetrics(metrics)
-        screenWidth = metrics.widthPixels
-        screenHeight = metrics.heightPixels
+    fun initOverlayViews() {
+        try {
+            if (trackpadLayout != null) return
+            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
-        setupFloatingCursor()
-        setupFloatingTrackpad()
-        setupMiniBubble()
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            screenWidth = metrics.widthPixels
+            screenHeight = metrics.heightPixels
+
+            setupFloatingCursor()
+            setupFloatingTrackpad()
+            setupMiniBubble()
+            Toast.makeText(this, "Smart Cursor Active!", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun getOverlayType(): Int {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        } else {
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        }
     }
 
     private fun makeRoundedBg(colorHex: String, radiusDp: Float): GradientDrawable {
@@ -55,17 +77,18 @@ class CursorAccessibilityService : AccessibilityService() {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusDp * resources.displayMetrics.density
             setColor(Color.parseColor(colorHex))
-            setStroke(2, Color.parseColor("#334155"))
+            setStroke(2, Color.parseColor("#38BDF8"))
         }
     }
 
     private fun setupFloatingCursor() {
-        cursorView = ImageView(this).apply {
+        val cv = ImageView(this).apply {
             setImageResource(R.drawable.ic_mouse_cursor)
         }
+        cursorView = cv
 
         cursorParams = WindowManager.LayoutParams(
-            68, 68,
+            70, 70,
             getOverlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -77,18 +100,19 @@ class CursorAccessibilityService : AccessibilityService() {
             y = cursorY.toInt()
         }
 
-        windowManager.addView(cursorView, cursorParams)
+        windowManager.addView(cv, cursorParams)
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupMiniBubble() {
-        miniBubble = TextView(this).apply {
+        val mb = TextView(this).apply {
             text = "🖱️"
-            textSize = 18f
+            textSize = 20f
             gravity = Gravity.CENTER
             background = makeRoundedBg("#1E293B", 25f)
             visibility = View.GONE
         }
+        miniBubble = mb
 
         bubbleParams = WindowManager.LayoutParams(
             120, 120,
@@ -102,7 +126,7 @@ class CursorAccessibilityService : AccessibilityService() {
         }
 
         var initX = 0; var initY = 0; var touchX = 0f; var touchY = 0f; var moved = false
-        miniBubble.setOnTouchListener { _, event ->
+        mb.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initX = bubbleParams.x; initY = bubbleParams.y
@@ -114,28 +138,29 @@ class CursorAccessibilityService : AccessibilityService() {
                     if (Math.abs(dx) > 10 || Math.abs(dy) > 10) moved = true
                     bubbleParams.x = initX - dx
                     bubbleParams.y = initY + dy
-                    windowManager.updateViewLayout(miniBubble, bubbleParams)
+                    windowManager.updateViewLayout(mb, bubbleParams)
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        miniBubble.visibility = View.GONE
-                        trackpadLayout.visibility = View.VISIBLE
-                        cursorView.visibility = View.VISIBLE
+                        mb.visibility = View.GONE
+                        trackpadLayout?.visibility = View.VISIBLE
+                        cursorView?.visibility = View.VISIBLE
                     }
                 }
             }
             true
         }
 
-        windowManager.addView(miniBubble, bubbleParams)
+        windowManager.addView(mb, bubbleParams)
     }
     @SuppressLint("ClickableViewAccessibility")
     private fun setupFloatingTrackpad() {
-        trackpadLayout = LinearLayout(this).apply {
+        val pad = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = makeRoundedBg("#E60F172A", 16f)
             setPadding(22, 18, 22, 18)
         }
+        trackpadLayout = pad
 
         val topBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val dragHandle = TextView(this).apply {
@@ -168,7 +193,7 @@ class CursorAccessibilityService : AccessibilityService() {
                 isLarge = !isLarge
                 padParams.width = if (isLarge) 840 else 640
                 padParams.height = if (isLarge) 640 else 480
-                windowManager.updateViewLayout(trackpadLayout, padParams)
+                windowManager.updateViewLayout(pad, padParams)
             }
         }
         val btnHide = TextView(this).apply {
@@ -177,13 +202,13 @@ class CursorAccessibilityService : AccessibilityService() {
             textSize = 14f
             setPadding(14, 4, 8, 4)
             setOnClickListener {
-                trackpadLayout.visibility = View.GONE
-                cursorView.visibility = View.GONE
-                miniBubble.visibility = View.VISIBLE
+                pad.visibility = View.GONE
+                cursorView?.visibility = View.GONE
+                miniBubble?.visibility = View.VISIBLE
             }
         }
         topBar.addView(dragHandle); topBar.addView(btnSpeed); topBar.addView(btnResize); topBar.addView(btnHide)
-        trackpadLayout.addView(topBar)
+        pad.addView(topBar)
 
         val touchSurface = View(this).apply {
             background = makeRoundedBg("#1E293B", 12f)
@@ -191,7 +216,7 @@ class CursorAccessibilityService : AccessibilityService() {
                 setMargins(0, 14, 0, 14)
             }
         }
-        trackpadLayout.addView(touchSurface)
+        pad.addView(touchSurface)
 
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun addActionBtn(label: String, onClick: () -> Unit) {
@@ -213,7 +238,7 @@ class CursorAccessibilityService : AccessibilityService() {
         addActionBtn("▼") { performGlobalScroll(cursorX, cursorY, -500f) }
         addActionBtn("Back") { performGlobalAction(GLOBAL_ACTION_BACK) }
 
-        trackpadLayout.addView(btnRow)
+        pad.addView(btnRow)
 
         padParams = WindowManager.LayoutParams(
             640, 480,
@@ -223,10 +248,10 @@ class CursorAccessibilityService : AccessibilityService() {
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.END
             x = 40
-            y = 120
+            y = 140
         }
 
-        windowManager.addView(trackpadLayout, padParams)
+        windowManager.addView(pad, padParams)
 
         var lastX = 0f; var lastY = 0f
         val gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -251,7 +276,7 @@ class CursorAccessibilityService : AccessibilityService() {
 
                     cursorParams.x = cursorX.toInt()
                     cursorParams.y = cursorY.toInt()
-                    windowManager.updateViewLayout(cursorView, cursorParams)
+                    cursorView?.let { windowManager.updateViewLayout(it, cursorParams) }
 
                     lastX = event.x; lastY = event.y
                 }
@@ -269,7 +294,7 @@ class CursorAccessibilityService : AccessibilityService() {
                 MotionEvent.ACTION_MOVE -> {
                     padParams.x = initPadX - (event.rawX - initTouchX).toInt()
                     padParams.y = initPadY - (event.rawY - initTouchY).toInt()
-                    windowManager.updateViewLayout(trackpadLayout, padParams)
+                    windowManager.updateViewLayout(pad, padParams)
                 }
             }
             true
@@ -299,8 +324,9 @@ class CursorAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (::cursorView.isInitialized) windowManager.removeView(cursorView)
-        if (::trackpadLayout.isInitialized) windowManager.removeView(trackpadLayout)
-        if (::miniBubble.isInitialized) windowManager.removeView(miniBubble)
+        instance = null
+        cursorView?.let { windowManager.removeView(it) }
+        trackpadLayout?.let { windowManager.removeView(it) }
+        miniBubble?.let { windowManager.removeView(it) }
     }
 }
